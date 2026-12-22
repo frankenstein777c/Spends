@@ -99,3 +99,8 @@ nav{background:var(--card);border-top:1px solid var(--line);display:grid;grid-te
 .red{color:var(--red)}
 #toast{position:fixed;left:24px;right:24px;bottom:calc(env(safe-area-inset-bottom) + 92px);background:var(--hero);color:var(--on);border-radius:20px;padding:14px 16px;font-weight:800;font-size:14px;max-width:420px;margin:0 auto}
 .still *{animation:none!important}
+/* iPhone Home Screen app: with a see-through status bar, "bottom: 0" stops short of the screen edge, so size to the full screen instead. */
+@media (display-mode: standalone){
+  html,body{height:100vh}
+  .app{bottom:auto;height:100vh}
+}
