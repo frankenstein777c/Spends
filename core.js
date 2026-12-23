@@ -23,8 +23,8 @@ const addMonths = (m, k) => iso(new Date(+m.slice(0, 4), +m.slice(5, 7) - 1 + k,
 const sum = (list) => list.reduce((a, e) => a + e.n, 0);
 
 function fresh() {
-  return { v: 1, entries: [], budgets: {},
-    loan: { total: 0, disbursed: 0, rate: 0, premium: 0, paidMonths: 0, moratorium: 24, log: [] },
+  return { v: 1, entries: [], budgets: {}, bills: [],
+    loan: { total: 0, disbursed: 0, rate: 0, premium: 0, paidMonths: 0, moratorium: 24, log: [], skip: '' },
     set: { theme: 'dark', tint: 'green', cur: 'INR', rate: 59.9, rateSrc: 'auto', rateDate: '', rateAt: 0, lastBackup: 0 } };
 }
 /* A month uses the newest budget saved in or before it. */
@@ -56,6 +56,17 @@ function loanStats(db) {
   return { emergencies, used, left: l.total - used, monthInt, gap: Math.max(0, monthInt - l.premium),
     owedEnd: Math.max(0, l.disbursed + monthInt * l.moratorium - l.premium * l.moratorium), undisbursed: Math.max(0, l.total - l.disbursed) };
 }
+/* Recurring bills. A bill is settled for a month once an expense carries its id, or it is skipped. */
+const billAmount = (db, b) => (b.aud ? b.aud * db.set.rate : b.n);
+const billPaid = (db, b, m) => db.entries.some((e) => e.bill === b.id && ym(e.date) === m);
+function dueBills(db, m) {
+  return db.bills.filter((b) => !b.skip.includes(m) && !billPaid(db, b, m)).sort((a, b) => a.day - b.day);
+}
+/* Ask once a month, only when the budget says the money comes from the loan. */
+function checkInDue(db, m) {
+  const b = budgetFor(db, m);
+  return !!(db.loan.total && b && b.fromLoan && b.money > 0 && db.loan.skip !== m && !db.loan.log.some((e) => e.type === 'Living money' && ym(e.date) === m));
+}
 /* Days in a row with at least one entry, ending today or yesterday. */
 function streak(db, today) {
   const days = new Set(db.entries.map((e) => e.date));
@@ -72,7 +83,8 @@ function restore(text) {
   if (!d || d.v !== 1 || !Array.isArray(d.entries) || !d.loan || !Array.isArray(d.loan.log)) throw new Error('not a Spend backup');
   const num = (x) => (Number.isFinite(+x) ? +x : 0);
   const day = (x) => /^\d{4}-\d{2}-\d{2}$/.test(x);
-  f.entries = d.entries.filter((e) => e && day(e.date) && CATS.includes(e.cat) && num(e.n) > 0).map((e, i) => ({ id: String(e.id || 'r' + i), date: e.date, cat: e.cat, n: num(e.n), aud: num(e.aud), note: String(e.note || ''), tags: (Array.isArray(e.tags) ? e.tags : []).filter((t) => TAGS.includes(t)), loan: !!e.loan }));
+  f.entries = d.entries.filter((e) => e && day(e.date) && CATS.includes(e.cat) && num(e.n) > 0).map((e, i) => ({ id: String(e.id || 'r' + i), date: e.date, cat: e.cat, n: num(e.n), aud: num(e.aud), note: String(e.note || ''), tags: (Array.isArray(e.tags) ? e.tags : []).filter((t) => TAGS.includes(t)), loan: !!e.loan, bill: String(e.bill || '') }));
+  f.bills = (Array.isArray(d.bills) ? d.bills : []).filter((b) => b && CATS.includes(b.cat) && num(b.n) > 0).map((b, i) => ({ id: String(b.id || 'b' + i), name: String(b.name || b.cat), cat: b.cat, n: num(b.n), aud: num(b.aud), day: Math.min(31, Math.max(1, Math.round(num(b.day)) || 1)), skip: (Array.isArray(b.skip) ? b.skip : []).filter((m) => /^\d{4}-\d{2}$/.test(m)) }));
   Object.entries(d.budgets || {}).forEach(([m, b]) => {
     if (!/^\d{4}-\d{2}$/.test(m) || !b || !b.limits) return;
     const limits = {}; CATS.forEach((c) => { limits[c] = num(b.limits[c]); });
@@ -80,6 +92,7 @@ function restore(text) {
   });
   ['total', 'disbursed', 'rate', 'premium', 'paidMonths', 'moratorium'].forEach((k) => { f.loan[k] = num(d.loan[k]); });
   f.loan.log = d.loan.log.filter((e) => e && day(e.date) && num(e.n) > 0).map((e, i) => ({ id: String(e.id || 'l' + i), date: e.date, type: ['Tuition', 'Rent', 'Living money'].includes(e.type) ? e.type : 'Living money', n: num(e.n), aud: num(e.aud) }));
+  f.loan.skip = String(d.loan.skip || '');
   const s = d.set || {};
   f.set.theme = s.theme === 'light' ? 'light' : 'dark';
   f.set.tint = /^[\w-]+$/.test(s.tint) ? s.tint : 'green';
@@ -91,4 +104,4 @@ function restore(text) {
   f.set.rateAt = num(s.rateAt);
   return f;
 }
-if (typeof module !== 'undefined') module.exports = { CATS, split, fresh, budgetFor, monthStats, surplusHistory, loanStats, streak, backupDue, restore, addMonths, iso };
+if (typeof module !== 'undefined') module.exports = { CATS, split, fresh, budgetFor, monthStats, surplusHistory, loanStats, streak, dueBills, billAmount, billPaid, checkInDue, backupDue, restore, addMonths, iso };

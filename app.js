@@ -1,7 +1,7 @@
 'use strict';
 const KEY = 'spend.v1';
 let db = load();
-let ui = { screen: 'home', back: 'home', period: 'Month', fc: 'All', ft: 'All', run: false, pct: false, edit: null, draft: null, plan: null, loanType: 'Tuition' };
+let ui = { screen: 'home', back: 'home', period: 'Month', fc: 'All', ft: 'All', run: false, pct: false, edit: null, draft: null, plan: null, loanType: 'Tuition', bill: null, billsBack: 'home' };
 let toastTimer = null, lastScreen = '';
 
 function load() {
@@ -68,12 +68,16 @@ const SCREENS = {
     const m = nowMonth(), s = monthStats(db, m), now = new Date();
     const daysLeft = daysIn(m) - now.getDate() + 1, left = Math.max(0, s.total - s.used), pct = s.total ? Math.round(s.used / s.total * 100) : 0;
     const l = loanStats(db), n = streak(db, today()), prev = surplusHistory(db, m)[0];
+    const due = dueBills(db, m), held = sum(due.map((b) => ({ n: billAmount(db, b) }))), free = Math.max(0, left - held);
     let h = `<div class="h"><div><div class="m">${now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}</div><div class="t">Hi Arshaan</div></div>
       <div style="display:flex;gap:6px;align-items:center">${n ? `<div class="card b" style="padding:8px 12px;font-size:13px">${n}-day streak</div>` : ''}${btn('cur', sym(), 'sq b', '', 'aria-label="Switch currency"')}</div></div>`;
     if (!s.b) h += `<div class="hero rise"><div class="t">Start with your monthly money</div><div style="font-size:14px;font-weight:700;margin:6px 0 14px">The app splits it 50/30/20 and works out what you can spend each day.</div>${btn('go', 'Set my budget', 'card b pad', 'plan', 'style="color:var(--ink)"')}</div>`;
-    else h += `<div class="hero rise" style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div style="min-width:0"><div class="b" style="font-size:13px">Safe to spend today</div><div class="big">${fmt(left / daysLeft)}</div><div class="b" style="font-size:13px">${fmt(left)} left for ${daysLeft} day${daysLeft > 1 ? 's' : ''}</div></div>
+    else h += `<div class="hero rise" style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div style="min-width:0"><div class="b" style="font-size:13px">Safe to spend today</div><div class="big">${fmt(free / daysLeft)}</div><div class="b" style="font-size:13px">${fmt(free)} free for ${daysLeft} day${daysLeft > 1 ? 's' : ''}</div>${held ? `<div style="font-size:12px;font-weight:700">${held > left ? 'Bills are ' + fmt(held - left) + ' more than what is left' : fmt(held) + ' set aside for bills'}</div>` : ''}</div>
       <svg width="90" height="90" viewBox="0 0 40 40" role="img" aria-label="${pct}% of budget used" style="flex:none"><circle cx="20" cy="20" r="16" fill="none" stroke="currentColor" stroke-width="5" opacity=".18"/><circle class="ring" cx="20" cy="20" r="16" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" pathLength="100" stroke-dasharray="${Math.min(100, pct)} 100" transform="rotate(-90 20 20)"/><text x="20" y="23" text-anchor="middle" fill="currentColor" font-size="8" font-weight="800">${pct}%</text></svg></div>`;
     if (backupDue(db, Date.now())) h += `<div class="card pad h"><div><div class="b" style="font-size:14px">Weekly backup due</div><div class="m">Save a copy to iCloud Drive</div></div>${btn('backup', 'Back up', 'cta')}</div>`;
+    if (checkInDue(db, m)) h += `<div class="card pad rise"><div class="b">${monthName(m)} loan check-in</div><div class="m">Take this month’s living money off your loan? Skip if you already recorded it.</div>
+      <div style="margin:8px 0">${btn('checkIn', 'Record ' + inr(s.b.money), 'cta', '', 'style="width:100%"')}</div><div class="g2">${btn('checkOther', 'Other amount', 'soft')}${btn('checkSkip', 'Skip this month', 'soft')}</div></div>`;
+    if (s.b || db.bills.length) h += `<button type="button" class="card pad h" data-a="bills" data-v="home" style="text-align:left"><div><div class="b">Recurring bills</div><div class="m">${!db.bills.length ? 'Add rent, phone, subscriptions' : due.length ? due.length + ' to pay · next: ' + esc(due[0].name) + ', ' + dueText(due[0]) : 'All paid for ' + monthName(m)}</div></div><span class="b" style="font-size:13px;flex:none;white-space:nowrap">${held ? fmt(held) + ' ' : ''}›</span></button>`;
     if (db.loan.total) h += `<button type="button" class="card pad" data-a="loan" data-v="home" style="text-align:left"><div class="h b"><span>Education loan</span><span>${inr(l.left)} left</span></div>${bar(l.used, db.loan.total)}<div class="h m"><span>${inr(l.used)} used of ${inr(db.loan.total)}</span><span>${inAud(l.left)} left</span></div></button>`;
     if (s.b) {
       [['Needs', NEEDS, '50%'], ['Wants', WANTS, '30%']].forEach(([name, list, p]) => {
@@ -143,6 +147,7 @@ const SCREENS = {
     return `<div class="t">Budgets</div>
       <div class="hero rise"><div class="h"><div class="b" style="font-size:13px">${monthName(m)} budget for needs and wants</div>${loanTag(s.b.fromLoan)}</div><div class="big">${fmt(s.total)}</div></div>
       ${btn('go', 'Plan my 50/30/20', 'cta', 'plan')}
+      ${btn('bills', 'Recurring bills ›', 'card pad b', 'budgets', 'style="text-align:left"')}
       <div class="b">Needs · 50%</div>${NEEDS.map(item).join('')}<div class="b">Wants · 30%</div>${WANTS.map(item).join('')}
       <div class="card pad"><div class="h b"><span>Savings this month</span><span>${fmt(s.saving)}</span></div><div class="m">Unspent so far: ${fmt(s.surplus)}. It moves to surplus on 1 ${monthName(addMonths(m, 1))}.</div></div>
       <div class="card pad"><div class="h b"><span>Surplus in savings</span><span>${fmt(hist.reduce((a, x) => a + x.amount, 0))}</span></div>${hist.length ? hist.map((x) => `<div class="h" style="margin-top:10px;font-size:13px"><span style="flex:1">Surplus from ${monthName(x.m)} ${x.m.slice(0, 4)}</span>${loanTag(x.fromLoan)}<b>${fmt(x.amount)}</b></div>`).join('') : '<div class="m">Your first surplus appears when this month ends.</div>'}</div>`;
@@ -216,6 +221,29 @@ const SCREENS = {
       }).join('')}</div>`;
   },
 
+  bills() {
+    const m = nowMonth(), due = dueBills(db, m), done = db.bills.filter((b) => !due.includes(b));
+    const info = (b) => `<button type="button" data-a="billEdit" data-v="${esc(b.id)}" aria-label="Edit ${esc(b.name)}" style="flex:1;min-width:0;text-align:left;min-height:44px"><div class="b">${esc(b.name)}</div><div class="m">${b.cat} · ${fmt(billAmount(db, b))}</div></button>`;
+    return head('Recurring bills', ui.billsBack)
+      + btn('billEdit', 'Add a bill', 'cta', '')
+      + (due.length ? `<div class="b">To pay in ${monthName(m)}</div>` + due.map((b) => `<div class="card pad"><div class="h">${info(b)}<span class="m">${dueText(b)}</span></div><div class="g2" style="margin-top:8px">${btn('billPay', 'Paid', 'cta', b.id)}${btn('billSkip', 'Skip month', 'soft', b.id)}</div></div>`).join('') : '')
+      + (done.length ? '<div class="b">Settled this month</div>' + done.map((b) => `<div class="card pad h">${info(b)}${billPaid(db, b, m) ? '<span class="b">Paid ✓</span>' : btn('billSkip', 'Undo skip', 'soft', b.id)}</div>`).join('') : '')
+      + (db.bills.length ? '' : '<div class="card pad m">Money for unpaid bills is set aside before your daily figure is worked out.</div>')
+      + '<div class="m">Paid adds an expense dated today. If your loan pays a bill directly, record it under Education loan and skip it here.</div>';
+  },
+
+  billForm() {
+    const f = ui.bill;
+    const field_ = (id, label, value, extra) => `<label class="card pad" style="display:block"><div class="m">${label}</div><input class="in" id="${id}" value="${esc(value)}" ${extra}></label>`;
+    return head(f.id ? 'Edit bill' : 'New bill', 'bills')
+      + field_('billName', 'Name', f.name, 'maxlength="30" placeholder="Rent"')
+      + field_('billAmount', 'Amount each month (' + sym() + ')', f.amount, 'inputmode="decimal" placeholder="0"')
+      + field_('billDay', 'Due on day of month (1–31)', f.day, 'inputmode="numeric"')
+      + '<div class="b">Category</div><div style="display:flex;flex-wrap:wrap;gap:8px">' + CATS.map((c) => btn('billCat', c, 'chip' + (f.cat === c ? ' on' : ''), c)).join('') + '</div>'
+      + btn('billSave', 'Save bill', 'cta')
+      + (f.id ? btn('billDelete', 'Delete bill', 'soft') : '');
+  },
+
   guide() {
     const card = ([t, body]) => `<div class="card pad rise"><b>${t}</b><div style="font-size:13px;line-height:1.5;margin-top:4px">${body}</div></div>`;
     return head('How to save', 'settings')
@@ -230,6 +258,8 @@ const SCREENS = {
   }
 };
 
+const nth = (d) => d + (d % 10 === 1 && d !== 11 ? 'st' : d % 10 === 2 && d !== 12 ? 'nd' : d % 10 === 3 && d !== 13 ? 'rd' : 'th');
+const dueText = (b) => { const day = Math.min(b.day, daysIn(nowMonth())), now = new Date().getDate(); return day < now ? 'overdue since ' + nth(day) : day === now ? 'due today' : 'due ' + nth(day); };
 const tintName = () => (TINTS.find((t) => t[0] === db.set.tint) || TINTS[0])[1];
 
 function render() {
@@ -241,7 +271,7 @@ function render() {
   view.scrollTop = keep;
   view.querySelectorAll('.row').forEach((r, i) => { r.scrollLeft = rows[i] || 0; });
   lastScreen = ui.screen;
-  const tab = ui.screen === 'plan' ? 'budgets' : ui.screen === 'guide' || ui.screen === 'themes' ? 'settings' : ui.screen === 'loan' ? ui.back : ui.screen;
+  const tab = ui.screen === 'plan' ? 'budgets' : ui.screen === 'guide' || ui.screen === 'themes' ? 'settings' : ui.screen === 'loan' ? ui.back : ui.screen === 'bills' || ui.screen === 'billForm' ? ui.billsBack : ui.screen;
   const t = (id, label) => btn('go', label, '', id, `style="min-height:48px;color:${tab === id ? 'var(--ink)' : 'var(--mute)'}"`);
   document.getElementById('nav').innerHTML = t('home', 'Home') + t('list', 'Activity') + btn('go', '+', '', 'add', 'aria-label="Add expense" style="justify-self:center;width:60px;height:60px;border-radius:22px;background:var(--acc);color:var(--accink);font-size:30px"') + t('budgets', 'Budgets') + t('settings', 'Settings');
   const bg = S.theme === 'light' ? '#FFFFFF' : '#070C08';
@@ -265,7 +295,7 @@ const ACTIONS = {
     if (!raw) return toast('Enter an amount first');
     const old = db.entries.find((e) => e.id === ui.edit);
     const unchanged = old && d.amount === d.original;
-    const e = { id: old ? old.id : uid(), date: d.date || today(), cat: d.cat, n: unchanged ? old.n : raw * unit(), aud: unchanged ? old.aud : db.set.cur === 'AUD' ? raw : 0, note: d.note.trim(), tags: d.tags, loan: d.loan };
+    const e = { id: old ? old.id : uid(), date: d.date || today(), cat: d.cat, n: unchanged ? old.n : raw * unit(), aud: unchanged ? old.aud : db.set.cur === 'AUD' ? raw : 0, note: d.note.trim(), tags: d.tags, loan: d.loan, bill: old?.bill || '' };
     db.entries = old ? db.entries.map((x) => (x.id === e.id ? e : x)) : [...db.entries, e];
     ui.edit = null; ui.screen = 'home';
     commit(sym() + raw + (e.loan ? ' logged in the loan as emergency use' : old ? ' updated' : ' saved to ' + e.cat));
@@ -306,6 +336,36 @@ const ACTIONS = {
     commit('Payment recorded');
   },
   delLoan: (id) => { if (!confirm('Remove this payment?')) return; db.loan.log = db.loan.log.filter((e) => e.id !== id); commit('Removed'); },
+  bills: (v) => { ui.billsBack = v; go('bills'); },
+  billEdit: (id) => {
+    const b = db.bills.find((x) => x.id === id);
+    ui.bill = b ? { id: b.id, name: b.name, cat: b.cat, day: String(b.day), amount: db.set.cur === 'AUD' && b.aud ? String(b.aud) : String(field(billAmount(db, b))) } : { id: '', name: '', cat: 'Rent', day: '1', amount: '' };
+    ui.bill.original = ui.bill.amount; go('billForm');
+  },
+  billCat: (v) => { ui.bill.cat = v; render(); },
+  billSave: () => {
+    const f = ui.bill, raw = parse(f.amount), day = Math.round(parse(f.day));
+    if (!raw) return toast('Enter the amount');
+    if (!(day >= 1 && day <= 31)) return toast('Day must be 1 to 31');
+    const old = db.bills.find((b) => b.id === f.id), unchanged = old && f.amount === f.original;
+    const b = { id: old ? old.id : uid(), name: f.name.trim() || f.cat, cat: f.cat, day, n: unchanged ? old.n : raw * unit(), aud: unchanged ? old.aud : db.set.cur === 'AUD' ? raw : 0, skip: old ? old.skip : [] };
+    db.bills = old ? db.bills.map((x) => (x.id === b.id ? b : x)) : [...db.bills, b];
+    ui.screen = 'bills'; commit('Bill saved');
+  },
+  billDelete: () => { if (!confirm('Delete this bill? Expenses already paid stay.')) return; db.bills = db.bills.filter((b) => b.id !== ui.bill.id); ui.screen = 'bills'; commit('Bill deleted'); },
+  billPay: (id) => {
+    const b = db.bills.find((x) => x.id === id), m = nowMonth(); if (!b || billPaid(db, b, m)) return;
+    db.entries.push({ id: uid(), date: today(), cat: b.cat, n: billAmount(db, b), aud: b.aud, note: b.name, tags: ['monthly'], loan: false, bill: b.id });
+    commit(b.name + ' paid and added');
+  },
+  billSkip: (id) => { const b = db.bills.find((x) => x.id === id), m = nowMonth(); if (!b) return; b.skip = b.skip.includes(m) ? b.skip.filter((x) => x !== m) : [...b.skip, m]; commit(); },
+  checkIn: () => {
+    const m = nowMonth(); if (!checkInDue(db, m)) return;
+    db.loan.log.push({ id: uid(), date: today(), type: 'Living money', n: budgetFor(db, m).money, aud: 0 });
+    commit('Taken off your loan. Undo it under Education loan.');
+  },
+  checkOther: () => { ui.loanType = 'Living money'; ui.back = 'home'; go('loan'); },
+  checkSkip: () => { db.loan.skip = nowMonth(); commit(); },
   theme: (v) => { db.set.theme = v; commit(); }, tint: (v) => { db.set.tint = v; db.set.theme = 'dark'; commit(); },
   fetch: () => fetchRate(true),
   backup: () => backup(),
@@ -339,7 +399,11 @@ document.addEventListener('click', (ev) => {
   const el = ev.target.closest('[data-a]');
   if (el) ACTIONS[el.dataset.a](el.dataset.v);
 });
-document.addEventListener('input', (ev) => { if (ev.target.id === 'note') ui.draft.note = ev.target.value; });
+document.addEventListener('input', (ev) => {
+  if (ev.target.id === 'note') ui.draft.note = ev.target.value;
+  const key = { billName: 'name', billAmount: 'amount', billDay: 'day' }[ev.target.id];
+  if (key) ui.bill[key] = ev.target.value;
+});
 document.addEventListener('change', (ev) => {
   const el = ev.target;
   if (el.id === 'date') { ui.draft.date = el.value || today(); render(); return; }
