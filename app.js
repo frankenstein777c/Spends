@@ -23,6 +23,9 @@ function fmt(n) {
   const aud = db.set.cur === 'AUD', v = Math.abs(n) / unit(), dp = aud && v < 100 && Math.abs(v - Math.round(v)) > 0.004 ? 2 : 0;
   return (n <= -0.5 ? '−' : '') + sym() + v.toLocaleString(aud ? 'en-AU' : 'en-IN', { minimumFractionDigits: dp, maximumFractionDigits: dp });
 }
+const inr = (n) => (n <= -0.5 ? '−' : '') + '₹' + Math.round(Math.abs(n)).toLocaleString('en-IN');
+const inAud = (n) => '≈ ' + (n <= -0.5 ? '−' : '') + 'A$' + Math.round(Math.abs(n) / db.set.rate).toLocaleString('en-AU');
+const both = (n) => `${inr(n)}<span class="m" style="display:block;color:inherit;opacity:.8">${inAud(n)}</span>`;
 const money = (e) => (e.aud && db.set.cur === 'AUD' ? 'A$' + e.aud.toLocaleString('en-AU') : fmt(e.n));
 const field = (n) => (n ? String(Math.round(n / unit() * 100) / 100) : '');
 const parse = (s) => Math.max(0, parseFloat(String(s).replace(/[^0-9.]/g, '')) || 0);
@@ -48,13 +51,13 @@ const btn = (a, label, cls = '', arg = '', extra = '') => `<button type="button"
 const bar = (v, lim, color) => `<div class="track"><i class="bar" style="width:${Math.min(100, v / Math.max(1, lim) * 100)}%${color ? ';background:' + color : ''}"></i></div>`;
 const head = (title, backTo) => `<div class="h" style="justify-content:flex-start">${btn('go', 'Back', 'soft', backTo)}<div class="t">${title}</div></div>`;
 const loanTag = (on) => (on ? '<span class="tag">Loan</span>' : '');
-function row(e) {
+function row(e, inLoan) {
   const red = e.loan;
   return `<div class="card" style="padding:8px 8px 8px 12px;display:flex;align-items:center;gap:8px${red ? ';border-color:var(--red)' : ''}">
     <button type="button" data-a="edit" data-v="${esc(e.id)}" aria-label="Edit expense" style="flex:1;min-width:0;display:flex;align-items:center;gap:10px;text-align:left;min-height:44px">
       <span style="width:32px;height:32px;border-radius:11px;background:${COLORS[e.cat]};flex:none"></span>
       <span style="flex:1;min-width:0"><span class="b" style="display:block;font-size:14px">${esc(e.note || e.cat)}</span><span class="m" style="display:block">${dayLabel(e.date)} · ${e.cat}${e.tags.map((t) => ' · #' + t).join('')}</span>${red ? '<span class="red b" style="font-size:12px">Emergency · from loan</span>' : ''}</span>
-      <span class="b ${red ? 'red' : ''}">${money(e)}</span></button>
+      <span class="b ${red ? 'red' : ''}" style="text-align:right">${inLoan === true ? both(e.n) : money(e)}</span></button>
     <button type="button" data-a="flip" data-v="${esc(e.id)}" aria-label="${red ? 'Remove from loan' : 'Log in loan as emergency'}" style="width:44px;height:44px;border-radius:14px;flex:none;font-size:11px;font-weight:800;background:${red ? 'var(--red)' : 'var(--soft)'};color:${red ? 'var(--card)' : 'var(--mute)'}">Loan</button></div>`;
 }
 const newest = (list) => [...list].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : (a.id < b.id ? 1 : -1)));
@@ -71,7 +74,7 @@ const SCREENS = {
     else h += `<div class="hero rise" style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div style="min-width:0"><div class="b" style="font-size:13px">Safe to spend today</div><div class="big">${fmt(left / daysLeft)}</div><div class="b" style="font-size:13px">${fmt(left)} left for ${daysLeft} day${daysLeft > 1 ? 's' : ''}</div></div>
       <svg width="90" height="90" viewBox="0 0 40 40" role="img" aria-label="${pct}% of budget used" style="flex:none"><circle cx="20" cy="20" r="16" fill="none" stroke="currentColor" stroke-width="5" opacity=".18"/><circle class="ring" cx="20" cy="20" r="16" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" pathLength="100" stroke-dasharray="${Math.min(100, pct)} 100" transform="rotate(-90 20 20)"/><text x="20" y="23" text-anchor="middle" fill="currentColor" font-size="8" font-weight="800">${pct}%</text></svg></div>`;
     if (backupDue(db, Date.now())) h += `<div class="card pad h"><div><div class="b" style="font-size:14px">Weekly backup due</div><div class="m">Save a copy to iCloud Drive</div></div>${btn('backup', 'Back up', 'cta')}</div>`;
-    if (db.loan.total) h += `<button type="button" class="card pad" data-a="loan" data-v="home" style="text-align:left"><div class="h b"><span>Education loan</span><span>${fmt(l.left)} left</span></div>${bar(l.used, db.loan.total)}<div class="m">${fmt(l.used)} used of ${fmt(db.loan.total)}</div></button>`;
+    if (db.loan.total) h += `<button type="button" class="card pad" data-a="loan" data-v="home" style="text-align:left"><div class="h b"><span>Education loan</span><span>${inr(l.left)} left</span></div>${bar(l.used, db.loan.total)}<div class="h m"><span>${inr(l.used)} used of ${inr(db.loan.total)}</span><span>${inAud(l.left)} left</span></div></button>`;
     if (s.b) {
       [['Needs', NEEDS, '50%'], ['Wants', WANTS, '30%']].forEach(([name, list, p]) => {
         const lim = list.reduce((a, c) => a + s.b.limits[c], 0), v = list.reduce((a, c) => a + s.spent[c], 0);
@@ -80,7 +83,7 @@ const SCREENS = {
       h += `<div class="card pad"><div class="h b"><span>Savings</span><span>${fmt(s.saving)}</span></div><div class="m">On track for ${s.b.money ? Math.round(s.saving / s.b.money * 100) : 0}% of ${fmt(s.b.money)}. Overspending lowers this.</div>${prev ? `<div class="b" style="font-size:12px">+ ${fmt(prev.amount)} surplus from ${monthName(prev.m)}</div>` : ''}</div>`;
     }
     const latest = newest(db.entries).slice(0, 3);
-    h += `<div class="b">Latest</div>` + (latest.length ? latest.map(row).join('') : `<div class="card pad m">Nothing yet. Tap + to add your first expense.</div>`);
+    h += `<div class="b">Latest</div>` + (latest.length ? latest.map((e) => row(e)).join('') : `<div class="card pad m">Nothing yet. Tap + to add your first expense.</div>`);
     return h;
   },
 
@@ -129,7 +132,7 @@ const SCREENS = {
         <div style="display:flex;gap:16px;align-items:center;margin-top:8px"><div role="img" aria-label="Donut chart of spending by category" style="width:120px;height:120px;border-radius:50%;flex:none;background:${all ? `conic-gradient(${stops.join(',')})` : 'var(--soft)'};-webkit-mask:radial-gradient(circle,transparent 36px,#000 37px);mask:radial-gradient(circle,transparent 36px,#000 37px)"></div>
         <div style="flex:1;display:flex;flex-direction:column;gap:8px">${present.map((c) => { const v = sum(list.filter((e) => e.cat === c)); return `<div style="display:flex;align-items:center;gap:8px;font-size:13px"><span style="width:10px;height:10px;border-radius:3px;background:${COLORS[c]}"></span><span style="flex:1">${c}</span><b>${ui.pct ? Math.round(all ? v / all * 100 : 0) + '%' : fmt(v)}</b></div>`; }).join('')}</div></div></div>
       <div class="card pad"><div class="b">Spent against budget</div>${present.map((c) => { const v = sum(db.entries.filter((e) => inPeriod(e) && !e.loan && e.cat === c)); return `<div style="margin-top:10px"><div class="h" style="font-size:12px"><b>${c}</b><span style="color:var(--mute)">${fmt(v)} of ${fmt(lim(c))}</span></div>${bar(v, lim(c), COLORS[c])}</div>`; }).join('')}<div class="m">Budgets are scaled to the period and ignore the tag filter and loan spends.</div></div>
-      <div class="b">Entries (${list.length})</div>${newest(list).slice(0, 100).map(row).join('')}`;
+      <div class="b">Entries (${list.length})</div>${newest(list).slice(0, 100).map((e) => row(e)).join('')}`;
   },
 
   budgets() {
@@ -154,7 +157,9 @@ const SCREENS = {
     const share = (v) => (per ? Math.round(v / per * 100) : 0) + '%';
     return `${head('Plan my money', 'budgets')}
       <div class="card seg">${[['salary', 'Monthly money'], ['pot', 'Lump sum']].map(([id, n]) => btn('pmode', n, p.mode === id ? 'on' : '', id)).join('')}</div>
-      ${btn('fromLoan', p.fromLoan ? 'Loan money · on' : 'Loan money · off', 'chip' + (p.fromLoan ? ' on' : ''))}
+      <div class="b">Where does this money come from?</div>
+      <div class="card seg">${[['1', 'My loan'], ['0', 'Salary or other']].map(([v, n]) => btn('fromLoan', n, p.fromLoan === (v === '1') ? 'on' : '', v)).join('')}</div>
+      <div class="m">This only adds a “Loan” label. Your numbers stay the same.</div>
       <label class="card pad"><span class="m">${p.mode === 'pot' ? 'Lump sum you have to live on' : 'Money you get each month'} (${sym()})</span><input class="in" data-f="plan.amount" inputmode="decimal" value="${field(p.amount)}" placeholder="0"></label>
       ${p.mode === 'pot' ? `<div class="card pad h"><div class="b">Must last ${p.months} months</div><div style="display:flex;gap:6px">${btn('months', '−', 'sq', -1, 'aria-label="Fewer months"')}${btn('months', '+', 'sq', 1, 'aria-label="More months"')}</div></div>` : ''}
       <label class="card pad"><span class="m">Rent from your monthly money, not loan rent (${sym()})</span><input class="in" data-f="plan.rent" inputmode="decimal" value="${field(p.rent)}" placeholder="0"><span class="m">${p.rent > per * 0.5 ? 'Rent alone is above your 50% for needs.' : p.rent ? 'Rent comes out of needs first.' : 'Left empty, so its share goes to your other needs.'}</span></label>
@@ -168,28 +173,26 @@ const SCREENS = {
   loan() {
     const L = db.loan, l = loanStats(db);
     const input = (label, f, v) => `<label class="card" style="padding:10px 12px;display:block"><span class="m">${label}</span><input class="in" data-f="loan.${f}" inputmode="decimal" value="${v}" placeholder="0"></label>`;
-    const tile = (name, v, red) => `<div class="card" style="padding:10px;text-align:center"><div class="m">${name}</div><div class="b ${red ? 'red' : ''}" style="font-size:14px">${fmt(v)}</div></div>`;
+    const tile = (name, v, red) => `<div class="card" style="padding:10px;text-align:center"><div class="m">${name}</div><div class="b ${red ? 'red' : ''}" style="font-size:14px">${both(v)}</div></div>`;
     const by = (t) => sum(L.log.filter((e) => e.type === t));
     return `${head('Education loan', ui.back)}
-      <div class="hero"><div class="b" style="font-size:13px">Remaining</div><div class="big" style="font-size:34px">${fmt(l.left)}</div><div class="b" style="font-size:12px">${fmt(l.used)} used of ${fmt(L.total)}</div></div>
-      <div class="g2">${input('Sanctioned (' + sym() + ')', 'total', field(L.total))}${input('Disbursed (' + sym() + ')', 'disbursed', field(L.disbursed))}${input('Interest % a year', 'rate', L.rate || '')}${input('Paid each month (' + sym() + ')', 'premium', field(L.premium))}${input('Moratorium, months', 'moratorium', L.moratorium || '')}${input('Months paid', 'paidMonths', L.paidMonths || '')}</div>
-      <div class="card pad"><div class="m">Estimated owed when the moratorium ends</div><div style="font-size:28px;font-weight:800">${fmt(l.owedEnd)}</div><div class="m">Interest is ${fmt(l.monthInt)} a month. Your payment leaves ${fmt(l.gap)} unpaid. Paid so far: ${fmt(L.premium * L.paidMonths)}. Not yet disbursed: ${fmt(l.undisbursed)}. Simple interest, no further disbursals; your lender’s figure will differ.</div></div>
+      <div class="hero"><div class="b" style="font-size:13px">Remaining</div><div class="big" style="font-size:34px">${inr(l.left)}</div><div class="b" style="font-size:18px">${inAud(l.left)}</div><div class="b" style="font-size:12px;margin-top:6px">${inr(l.used)} used of ${inr(L.total)} · A$1 = ₹${db.set.rate}</div></div>
+      <div class="g2">${input('Sanctioned (₹)', 'total', L.total || '')}${input('Disbursed (₹)', 'disbursed', L.disbursed || '')}${input('Interest % a year', 'rate', L.rate || '')}${input('Paid each month (₹)', 'premium', L.premium || '')}${input('Moratorium, months', 'moratorium', L.moratorium || '')}${input('Months paid', 'paidMonths', L.paidMonths || '')}</div>
+      <div class="card pad"><div class="m">Estimated owed when the moratorium ends</div><div style="font-size:28px;font-weight:800">${inr(l.owedEnd)}</div><div class="b">${inAud(l.owedEnd)}</div><div class="m">Interest is ${inr(l.monthInt)} a month. Your payment leaves ${inr(l.gap)} unpaid. Paid so far: ${inr(L.premium * L.paidMonths)}. Not yet disbursed: ${inr(l.undisbursed)}. Simple interest, no further disbursals; your lender’s figure will differ.</div></div>
       <div class="g2">${tile('Tuition', by('Tuition'))}${tile('Rent', by('Rent'))}${tile('Living money', by('Living money'))}${tile('Emergency', sum(l.emergencies), true)}</div>
       <div class="b red">Emergency use · from your budget</div>
-      ${l.emergencies.length ? newest(l.emergencies).map(row).join('') : '<div class="m">None logged.</div>'}
+      ${l.emergencies.length ? newest(l.emergencies).map((e) => row(e, true)).join('') : '<div class="m">None logged.</div>'}
       <div class="b">Record a payment</div>
       <div class="card seg">${['Tuition', 'Rent', 'Living money'].map((t) => btn('loanType', t, ui.loanType === t ? 'on' : '', t)).join('')}</div>
-      <div style="display:flex;gap:8px"><input class="in" id="loanAmt" inputmode="decimal" placeholder="Amount (${sym()})" aria-label="Amount paid"><input class="in" type="date" id="loanDate" value="${today()}" max="${today()}" aria-label="Date paid" style="width:150px">${btn('addLoan', 'Add', 'cta')}</div>
-      ${newest(L.log).map((e) => `<div class="card" style="padding:8px 8px 8px 14px;display:flex;align-items:center;gap:8px"><div style="flex:1"><div class="b" style="font-size:14px">${e.type}</div><div class="m">${dayLabel(e.date)} ${e.date.slice(0, 4)}</div></div><b>${money(e)}</b>${btn('delLoan', '×', 'sq', e.id, 'aria-label="Remove payment"')}</div>`).join('')}`;
+      <div style="display:flex;gap:8px"><input class="in" id="loanAmt" inputmode="decimal" placeholder="Amount (₹)" aria-label="Amount paid"><input class="in" type="date" id="loanDate" value="${today()}" max="${today()}" aria-label="Date paid" style="width:150px">${btn('addLoan', 'Add', 'cta')}</div>
+      ${newest(L.log).map((e) => `<div class="card" style="padding:8px 8px 8px 14px;display:flex;align-items:center;gap:8px"><div style="flex:1"><div class="b" style="font-size:14px">${e.type}</div><div class="m">${dayLabel(e.date)} ${e.date.slice(0, 4)}</div></div><b style="text-align:right">${both(e.n)}</b>${btn('delLoan', '×', 'sq', e.id, 'aria-label="Remove payment"')}</div>`).join('')}`;
   },
 
   settings() {
     const S = db.set, l = loanStats(db);
     return `<div class="h"><div class="t">Settings</div>${btn('go', '?', 'card b', 'guide', 'aria-label="How to save: guidelines" style="width:48px;height:48px;border-radius:50%;font-size:22px"')}</div>
-      <button type="button" class="card h b" data-a="loan" data-v="settings" style="min-height:56px;padding:0 16px"><span>Education loan</span><span style="font-size:13px">${db.loan.total ? fmt(l.left) + ' left' : 'Set up'} ›</span></button>
-      <div class="b">Appearance</div><div class="card seg">${[['dark', 'Dark'], ['light', 'Light']].map(([id, n]) => btn('theme', n, S.theme === id ? 'on' : '', id)).join('')}</div>
-      <div class="b">Dark theme colour · ${(TINTS.find((t) => t[0] === S.tint) || TINTS[0])[1]}</div>
-      <div class="card" style="padding:12px;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px">${TINTS.map(([id, name, a, b]) => btn('tint', '', '', id, `aria-label="${esc(name)}" style="width:44px;height:44px;justify-self:center;border-radius:50%;background:linear-gradient(135deg,${a},${b});border:3px solid ${S.tint === id ? 'var(--ink)' : 'transparent'}"`)).join('')}</div>
+      <button type="button" class="card h b" data-a="loan" data-v="settings" style="min-height:56px;padding:0 16px"><span>Education loan</span><span style="font-size:13px">${db.loan.total ? inr(l.left) + ' left' : 'Set up'} ›</span></button>
+      <button type="button" class="card h b" data-a="go" data-v="themes" style="min-height:56px;padding:0 16px"><span>Themes</span><span style="display:flex;align-items:center;gap:8px;font-size:13px">${S.theme === 'light' ? 'Light' : tintName()}<span style="width:22px;height:22px;border-radius:50%;background:var(--hero)"></span>›</span></button>
       <div class="b">Currency</div><div class="card pad" style="display:flex;flex-direction:column;gap:10px">
         <div class="seg">${[['INR', '₹ INR'], ['AUD', 'A$ AUD']].map(([id, n]) => btn('setCur', n, S.cur === id ? 'on' : '', id)).join('')}</div>
         <label class="h b"><span style="white-space:nowrap">A$1 = ₹</span><input class="in" data-f="set.rate" inputmode="decimal" value="${S.rate}"></label>
@@ -202,10 +205,32 @@ const SCREENS = {
       ${btn('erase', 'Erase everything on this phone', 'card pad b red')}`;
   },
 
+  themes() {
+    const S = db.set;
+    return `${head('Themes', 'settings')}
+      <div class="card seg">${[['dark', 'Dark'], ['light', 'Light']].map(([id, n]) => btn('theme', n, S.theme === id ? 'on' : '', id)).join('')}</div>
+      <div class="m">${S.theme === 'light' ? 'Picking a colour switches to dark mode.' : 'Now using ' + tintName() + '.'}</div>
+      <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">${TINTS.map(([id, name, a, b]) => {
+        const on = S.theme === 'dark' && S.tint === id;
+        return btn('tint', `<span style="display:block;width:100%;height:56px;border-radius:14px;background:linear-gradient(135deg,${a},${b})"></span><span style="display:block;font-size:11px;font-weight:800;margin-top:6px">${esc(name)}</span>`, 'card', id, `aria-pressed="${on}" style="padding:8px;border:2px solid ${on ? 'var(--ink)' : 'var(--line)'}"`);
+      }).join('')}</div>`;
+  },
+
   guide() {
-    return head('How to save', 'settings') + TIPS.map((g) => `<div class="card pad rise"><b>${g.title}</b><div style="font-size:13px;line-height:1.5;margin-top:4px">${g.body}</div><div class="m">${g.who}</div></div>`).join('') + '<div class="m">General guidance, mostly written for US readers. It is not personal financial advice.</div>';
+    const card = ([t, body]) => `<div class="card pad rise"><b>${t}</b><div style="font-size:13px;line-height:1.5;margin-top:4px">${body}</div></div>`;
+    return head('How to save', 'settings')
+      + '<div class="t">Saving, in general</div>' + SAVING.map(card).join('')
+      + '<div class="t">How to do 50/30/20</div>' + STEPS.map(card).join('')
+      + '<div class="m">The method is from Elizabeth Warren and Amelia Warren Tyagi.</div>'
+      + '<div class="t">Naval Ravikant on money</div>'
+      + '<div class="hero"><div style="font-size:22px;font-weight:800">“Seek wealth, not money or status.”</div><div class="b" style="font-size:12px;margin-top:8px">Naval Ravikant</div></div>'
+      + '<div class="b">More of his ideas, in our words</div>' + NAVAL.map(card).join('')
+      + '<a class="card pad b" href="https://nav.al/seek-wealth" target="_blank" rel="noopener" style="color:var(--ink);text-align:center">Read Naval in his own words ›</a>'
+      + '<div class="m">General guidance, not personal financial advice.</div>';
   }
 };
+
+const tintName = () => (TINTS.find((t) => t[0] === db.set.tint) || TINTS[0])[1];
 
 function render() {
   const app = document.getElementById('app'), view = document.getElementById('view'), S = db.set;
@@ -216,7 +241,7 @@ function render() {
   view.scrollTop = keep;
   view.querySelectorAll('.row').forEach((r, i) => { r.scrollLeft = rows[i] || 0; });
   lastScreen = ui.screen;
-  const tab = ui.screen === 'plan' ? 'budgets' : ui.screen === 'guide' ? 'settings' : ui.screen === 'loan' ? ui.back : ui.screen;
+  const tab = ui.screen === 'plan' ? 'budgets' : ui.screen === 'guide' || ui.screen === 'themes' ? 'settings' : ui.screen === 'loan' ? ui.back : ui.screen;
   const t = (id, label) => btn('go', label, '', id, `style="min-height:48px;color:${tab === id ? 'var(--ink)' : 'var(--mute)'}"`);
   document.getElementById('nav').innerHTML = t('home', 'Home') + t('list', 'Activity') + btn('go', '+', '', 'add', 'aria-label="Add expense" style="justify-self:center;width:60px;height:60px;border-radius:22px;background:var(--acc);color:var(--accink);font-size:30px"') + t('budgets', 'Budgets') + t('settings', 'Settings');
   const bg = S.theme === 'light' ? '#FFFFFF' : '#070C08';
@@ -260,7 +285,7 @@ const ACTIONS = {
     db.budgets[m] = { ...b, limits: { ...b.limits, [c]: Math.max(0, b.limits[c] + Number(dir) * step) } }; commit();
   },
   pmode: (v) => { ui.plan.mode = v; ui.plan.adjust = {}; render(); },
-  fromLoan: () => { ui.plan.fromLoan = !ui.plan.fromLoan; render(); },
+  fromLoan: (v) => { ui.plan.fromLoan = v === '1'; render(); },
   months: (v) => { ui.plan.months = Math.max(1, ui.plan.months + Number(v)); ui.plan.adjust = {}; render(); },
   adj: (v) => {
     const [c, dir] = v.split('|'), p = ui.plan, per = p.mode === 'pot' ? Math.floor(p.amount / p.months) : p.amount;
@@ -277,11 +302,11 @@ const ACTIONS = {
   addLoan: () => {
     const raw = parse(document.getElementById('loanAmt').value);
     if (!raw) return toast('Enter the amount paid');
-    db.loan.log.push({ id: uid(), date: document.getElementById('loanDate').value || today(), type: ui.loanType, n: raw * unit(), aud: db.set.cur === 'AUD' ? raw : 0 });
+    db.loan.log.push({ id: uid(), date: document.getElementById('loanDate').value || today(), type: ui.loanType, n: raw, aud: 0 });
     commit('Payment recorded');
   },
   delLoan: (id) => { if (!confirm('Remove this payment?')) return; db.loan.log = db.loan.log.filter((e) => e.id !== id); commit('Removed'); },
-  theme: (v) => { db.set.theme = v; commit(); }, tint: (v) => { db.set.tint = v; commit(); },
+  theme: (v) => { db.set.theme = v; commit(); }, tint: (v) => { db.set.tint = v; db.set.theme = 'dark'; commit(); },
   fetch: () => fetchRate(true),
   backup: () => backup(),
   erase: () => { if (!confirm('Erase every expense, budget and loan figure on this phone?') || !confirm('This cannot be undone. Erase?')) return; db = fresh(); commit('Erased'); }
@@ -327,7 +352,7 @@ document.addEventListener('change', (ev) => {
   const [where, key] = path.split('.'), v = parse(el.value);
   if (where === 'plan') { ui.plan[key] = v * unit(); ui.plan.adjust = {}; setTimeout(render, 150); return; }
   if (where === 'set') { if (v > 0) Object.assign(db.set, { rate: v, rateSrc: 'manual' }); }
-  else db.loan[key] = ['total', 'disbursed', 'premium'].includes(key) ? v * unit() : v;
+  else db.loan[key] = v;
   save(); setTimeout(render, 150);
 });
 
