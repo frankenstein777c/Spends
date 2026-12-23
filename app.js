@@ -1,18 +1,14 @@
 'use strict';
 const KEY = 'spend.v1';
-let db = load();
+const keep = createKeep({
+  key: KEY, parse: restore, fresh, onError: (m) => toast(m),
+  hasData: (d) => !!(d.entries.length || d.bills.length || d.loan.total || Object.keys(d.budgets).length)
+});
+let db = keep.load();
 let ui = { screen: 'home', back: 'home', period: 'Month', fc: 'All', ft: 'All', run: false, pct: false, edit: null, draft: null, plan: null, loanType: 'Tuition', bill: null, billsBack: 'home' };
 let toastTimer = null, lastScreen = '';
 
-function load() {
-  const raw = localStorage.getItem(KEY);
-  if (!raw) return fresh();
-  try { return restore(raw); } catch (e) { localStorage.setItem(KEY + '.damaged', raw); return fresh(); }
-}
-function save() {
-  try { localStorage.setItem(KEY, JSON.stringify(db)); return true; }
-  catch (e) { toast('Could not save: phone storage is full or blocked'); return false; }
-}
+const save = () => keep.save(db);
 const today = () => iso(new Date());
 const nowMonth = () => ym(today());
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -203,11 +199,22 @@ const SCREENS = {
         <label class="h b"><span style="white-space:nowrap">A$1 = ₹</span><input class="in" data-f="set.rate" inputmode="decimal" value="${S.rate}"></label>
         ${btn('fetch', 'Fetch today’s rate', 'soft')}
         <div class="m">${S.rateSrc === 'manual' ? 'Your own rate. Tap fetch to go back to automatic.' : S.rateDate ? 'European Central Bank rate for ' + dayLabel(S.rateDate) + '.' : 'Starting estimate. Fetches when online.'}</div></div>
-      <div class="b">Backup</div><div class="card pad" style="display:flex;flex-direction:column;gap:10px">
-        <div class="m">Your data stays on this phone. ${S.lastBackup ? 'Last backup ' + dayLabel(iso(new Date(S.lastBackup))) + '.' : 'No backup yet.'} Choose “Save to Files”, then iCloud Drive.</div>
-        ${btn('backup', 'Back up now', 'cta')}
-        <label class="soft" style="display:flex;align-items:center;justify-content:center;cursor:pointer">Restore from a backup<input type="file" id="restore" accept=".json,application/json" hidden></label></div>
+      <button type="button" class="card h b" data-a="go" data-v="backup" style="min-height:56px;padding:0 16px"><span>Backup &amp; restore</span><span style="font-size:13px;flex:none">${backupDue(db, Date.now()) ? 'Back up now' : S.lastBackup ? 'Saved ' + dayLabel(iso(new Date(S.lastBackup))) : 'No backup yet'} ›</span></button>
       ${btn('erase', 'Erase everything on this phone', 'card pad b red')}`;
+  },
+
+  backup() {
+    const last = db.set.lastBackup;
+    return `${head('Backup & restore', 'settings')}
+      <div class="card pad m">${keep.status()}</div>
+      <div class="b">Back up</div>
+      <div class="m">${last ? 'Last backup ' + dayLabel(iso(new Date(last))) + '.' : 'No backup yet.'}${backupDue(db, Date.now()) ? ' Make one now.' : ''} On iPhone choose “Save to Files”, then iCloud Drive.</div>
+      ${btn('backup', 'Save backup file', 'cta')}${btn('copyBackup', 'Copy as text', 'soft')}
+      <div class="b">Restore</div>
+      <div class="m">Restoring replaces everything in the app.</div>
+      <label class="soft" style="display:flex;align-items:center;justify-content:center;cursor:pointer">Choose backup file<input type="file" id="restore" accept=".json,application/json" hidden></label>
+      <textarea id="restoreText" class="in" rows="4" placeholder="Or paste backup text here" style="padding:10px 12px;flex:none"></textarea>
+      ${btn('restoreText', 'Restore from text', 'soft')}`;
   },
 
   themes() {
@@ -271,7 +278,7 @@ function render() {
   view.scrollTop = keep;
   view.querySelectorAll('.row').forEach((r, i) => { r.scrollLeft = rows[i] || 0; });
   lastScreen = ui.screen;
-  const tab = ui.screen === 'plan' ? 'budgets' : ui.screen === 'guide' || ui.screen === 'themes' ? 'settings' : ui.screen === 'loan' ? ui.back : ui.screen === 'bills' || ui.screen === 'billForm' ? ui.billsBack : ui.screen;
+  const tab = ui.screen === 'plan' ? 'budgets' : ui.screen === 'guide' || ui.screen === 'themes' || ui.screen === 'backup' ? 'settings' : ui.screen === 'loan' ? ui.back : ui.screen === 'bills' || ui.screen === 'billForm' ? ui.billsBack : ui.screen;
   const t = (id, label) => btn('go', label, '', id, `style="min-height:48px;color:${tab === id ? 'var(--ink)' : 'var(--mute)'}"`);
   document.getElementById('nav').innerHTML = t('home', 'Home') + t('list', 'Activity') + btn('go', '+', '', 'add', 'aria-label="Add expense" style="justify-self:center;width:60px;height:60px;border-radius:22px;background:var(--acc);color:var(--accink);font-size:30px"') + t('budgets', 'Budgets') + t('settings', 'Settings');
   const bg = S.theme === 'light' ? '#FFFFFF' : '#070C08';
@@ -369,6 +376,8 @@ const ACTIONS = {
   theme: (v) => { db.set.theme = v; commit(); }, tint: (v) => { db.set.tint = v; db.set.theme = 'dark'; commit(); },
   fetch: () => fetchRate(true),
   backup: () => backup(),
+  copyBackup: () => copyBackup(),
+  restoreText: () => { const t = document.getElementById('restoreText').value.trim(); if (!t) return toast('Paste the backup text first'); restoreFrom(t); },
   erase: () => { if (!confirm('Erase every expense, budget and loan figure on this phone?') || !confirm('This cannot be undone. Erase?')) return; db = fresh(); commit('Erased'); }
 };
 
@@ -382,17 +391,21 @@ async function fetchRate(asked) {
   } catch (e) { if (asked) toast('Could not fetch. Kept ₹' + db.set.rate); }
 }
 
-async function backup() {
-  const name = 'spend-backup-' + today() + '.json';
+/* Marks the backup time first so the copy carries it; puts it back if the person cancels. */
+async function handOver(send, done) {
   const before = db.set.lastBackup;
   db.set.lastBackup = Date.now();
-  const text = JSON.stringify(db);
+  try { await send(JSON.stringify(db)); commit(done); }
+  catch (e) { db.set.lastBackup = before; if (e.name !== 'AbortError') toast('Backup failed'); }
+}
+const backup = () => handOver((t) => keep.shareFile(t, 'spend-backup-' + today() + '.json'), 'Backup handed over. Check it is in iCloud Drive.');
+const copyBackup = () => handOver((t) => keep.copyText(t), 'Backup copied. Paste it into Notes.');
+function restoreFrom(text) {
   try {
-    const file = new File([text], name, { type: 'application/json' });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file] });
-    else { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
-    commit('Backup handed over. Check it is in iCloud Drive.');
-  } catch (e) { db.set.lastBackup = before; if (e.name !== 'AbortError') toast('Backup failed'); }
+    const next = restore(text);
+    if (!confirm('Replace what is on this phone with this backup (' + next.entries.length + ' expenses)?')) return;
+    db = next; commit('Restored');
+  } catch (e) { toast('That is not a My Spends backup'); }
 }
 
 document.addEventListener('click', (ev) => {
@@ -409,7 +422,8 @@ document.addEventListener('change', (ev) => {
   if (el.id === 'date') { ui.draft.date = el.value || today(); render(); return; }
   if (el.id === 'restore') {
     const f = el.files[0]; if (!f) return;
-    f.text().then((t) => { const next = restore(t); if (!confirm('Replace what is on this phone with this backup (' + next.entries.length + ' expenses)?')) return; db = next; commit('Restored'); }).catch(() => toast('That file is not a Spend backup'));
+    f.text().then(restoreFrom).catch(() => toast('Could not read that file'));
+    el.value = '';
     return;
   }
   const path = el.dataset.f; if (!path) return;
@@ -423,5 +437,6 @@ document.addEventListener('change', (ev) => {
 render();
 if (db.set.rateSrc === 'auto' && Date.now() - db.set.rateAt > 12 * 3600e3) fetchRate(false);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && ui.screen === 'home') render(); });
-navigator.storage?.persist?.();
+keep.recover(() => db).then((found) => { if (found) { db = found; save(); render(); toast('Restored your data from the saved copy'); } });
+keep.protect().then(() => { if (ui.screen === 'backup') render(); });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
